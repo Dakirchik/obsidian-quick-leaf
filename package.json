@@ -1,0 +1,14 @@
+{
+  "name": "quick-leaf",
+  "version": "2.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --check main.js && node --test test/*.test.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}

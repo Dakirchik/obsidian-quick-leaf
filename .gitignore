@@ -1,0 +1,13 @@
+node_modules/
+data.json
+.obsidian/
+.env
+.env.*
+*.log
+*.zip
+*.exe
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+coverage/

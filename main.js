@@ -1,0 +1,462 @@
+const {Plugin, PluginSettingTab, Setting, Notice, TFolder, setIcon, Component, MarkdownRenderer} = require("obsidian");
+
+const fold = s => s.toLowerCase().replace(/ё/g,"е");
+const folderName = f => f.isRoot() ? "" : f.path;
+function el(parent, tag, cls, label) {
+  const item = parent.ownerDocument.createElement(tag);
+  item.className = "ql-" + cls;
+  if (label != null) item.textContent = label;
+  parent.appendChild(item);
+  return item;
+}
+function icon(parent, name) {
+  setIcon(el(parent,"span","icon"), name);
+}
+function button(parent,label,action,cls="action") {
+  const b = el(parent,"button",cls,label);
+  b.onclick = action;
+  return b;
+}
+class Leaf {
+  constructor(plugin) {
+    this.app = plugin.app;
+    this.plugin = plugin;
+    this.vault = plugin.app.vault;
+    this.query = "";
+    this.expanded = new Set([""]);
+    this.folder = this.vault.getRoot();
+
+    this.keys = e => {
+      if (e.isComposing || this.busy) return;
+      const key = e.key;
+      const mod = e.ctrlKey || e.metaKey;
+      let action;
+      if (key === "Escape") action = () => this.close();
+      else if(this.page==="read") {
+        if(e.altKey && key==="ArrowLeft") action = () => this.back();
+        else if(mod && e.code==="KeyA") action = () => this.selectText();
+        else if(mod && key==="Enter") action = () => {};
+      }
+      else if (mod && key === "Enter" && !this.plugin.quickEnter) action = () => {};
+      else if (mod && key === "Enter") action = () => {
+        if(this.page==="search") this.compose(true);
+        else if(this.page==="edit") this.tree();
+        else if(this.page==="tree") this.save();
+      };
+      else if (e.target === this.input && this.page !== "edit") {
+        if (key==="Enter") action = () => this.page==="tree" ? this.save() : this.rows[this.index]?.click();
+        if (key==="ArrowDown" || key==="ArrowUp") action = () =>
+          this.select(this.index + (key==="ArrowDown"?1:-1));
+        if (this.page==="tree" && !this.input.value && ["ArrowRight","ArrowLeft"].includes(key))
+          action = () => this.branch(key==="ArrowRight");
+      }
+      if(action) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        action();
+      }
+    };
+  }
+
+  open() {
+    const electron = window.electron;
+    const remote = electron.remote;
+    const screen = remote.screen;
+    const bounds = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const width = Math.min(646, bounds.width - 24);
+    const x = Math.round(bounds.x + (bounds.width-width)/2);
+    const y = Math.round(bounds.y + bounds.height*0.23);
+    const token = electron.ipcRenderer.sendSync("popup-token");
+    const popup = this.popup = window.open("about:blank","_blank",
+      ["token="+token,"width="+width,"height=132","x="+x,"y="+y].join(","));
+    if(!popup) throw Error("Obsidian не создал окно");
+    const win = this.win = (popup.require("electron").remote || popup.require("@electron/remote")).getCurrentWindow();
+    win.setAlwaysOnTop(true,"floating");
+    win.setSkipTaskbar(true);
+    win.setMenuBarVisibility(false);
+    win.setResizable(false);
+    const doc = popup.document;
+    doc.title = "Quick Leaf";
+    const style = el(doc.head,"style","css");
+    style.textContent = this.plugin.css;
+    const theme = window.getComputedStyle(document.body);
+    for(const name of ["background-primary","background-secondary","background-modifier-border",
+        "background-modifier-hover","text-muted","text-normal","font-interface","font-text","text-accent","interactive-accent","text-highlight-bg"]) {
+      doc.body.style.setProperty("--"+name,theme.getPropertyValue("--"+name));
+    }
+    doc.body.className = "ql-window";
+    doc.body.style.setProperty("--ql-reader-height", Math.max(70, Math.min(420, Math.floor(bounds.height*0.72)-154))+"px");
+    this.modalEl = this.containerEl = el(doc.body,"div","modal");
+    this.contentEl = el(this.containerEl,"div","content");
+    this.containerEl.addEventListener("keydown",this.keys,true);
+    const resize = () => {
+      if(this.closed) return;
+      const height = Math.min(Math.ceil(bounds.height*0.72),Math.ceil(this.modalEl.getBoundingClientRect().height));
+      if(height>0 && height!==this.height) {
+        this.height = height;
+        win.setContentSize(width,height);
+      }
+    };
+    this.search();
+    resize();
+    this.observer = new popup.ResizeObserver(resize);
+    this.observer.observe(this.modalEl);
+    popup.addEventListener("pagehide",()=>this.cleanup(),{once:true});
+    popup.addEventListener("blur",()=> {
+      popup.setTimeout(()=>{if(!this.closed && !doc.hasFocus() && !this.confirming) this.close();},60);
+    });
+    this.focus();
+  }
+  focus() {
+    this.win.show();
+    this.win.focus();
+    this.popup.focus();
+    this.input.focus();
+    this.popup.requestAnimationFrame(()=>{
+      if(!this.closed && this.page==="search") this.input.focus();
+    });
+  }
+  cleanup() {
+    this.closed = true;
+    this.observer?.disconnect();
+    if(this.plugin.active===this) this.plugin.active = null;
+  }
+  close() {
+    if(this.closed) return;
+    this.cleanup();
+    this.popup?.close();
+  }
+  warn(message) {
+    if(this.closed || message.startsWith("Сохранено")) return new Notice(message);
+    this.contentEl.querySelector(".ql-warning")?.remove();
+    const warning = el(this.contentEl,"div","warning",message);
+    this.popup.setTimeout(()=>warning.remove(),4000);
+  }
+  back() {
+    if(this.page==="read") return this.search(this.readPath);
+    if(this.page==="tree") this.compose();
+    else if(this.page==="edit") this.search();
+    else this.close();
+  }
+  layout(page,placeholder,value="") {
+    this.page = page;
+    const c = this.contentEl;
+    c.replaceChildren();
+    const h = el(c,"div","head");
+    if(page!=="search") icon(button(h,"",()=>this.back(),"back"),"arrow-left");
+    icon(h,page==="search"?"leaf":page==="tree"?"folder-tree":"pen-line");
+    const i = this.input = el(h,"input","input");
+    i.placeholder = placeholder;
+    i.setAttribute("aria-label",placeholder);
+    i.value = value;
+    i.spellcheck = false;
+    this.list = el(c,"div","list");
+    this.footer = el(c,"div","footer");
+    if(!this.plugin.quickEnter) {
+      const footer = this.footer;
+      queueMicrotask(()=>footer.querySelectorAll("button").forEach(b=>b.textContent=b.textContent.replace(/\s+Ctrl ↵$/,"")));
+    }
+    i.focus();
+  }
+  reset() {
+    this.rows = [];
+    this.index = 0;
+    this.list.replaceChildren();
+  }
+  select(n) {
+    if(!this.rows.length) return;
+    this.rows[this.index]?.classList.remove("ql-selected");
+    this.index = (n+this.rows.length)%this.rows.length;
+    const r = this.rows[this.index];
+    r.classList.add("ql-selected");
+    r.scrollIntoView({block:"nearest"});
+    if(r.folder) {
+      this.folder = r.folder;
+      this.destination.textContent = folderName(this.folder) || this.vault.getName();
+    }
+  }
+  row(symbol,title,path,action) {
+    const b = button(this.list,"",action,"row");
+    icon(b,symbol);
+    const info = el(b,"span","info");
+    el(info,"span","title",title);
+    if(path) el(info,"small","path",path);
+    b.title = path ? path+" / "+title : title;
+    this.rows.push(b);
+    return b;
+  }
+  search(restorePath) {
+    this.layout("search","Найти или создать заметку…",this.query);
+    const files = this.vault.getMarkdownFiles().map(f=>({
+      f,name:fold(f.basename),path:fold(f.path.slice(0,-3))
+    }));
+    el(this.footer,"small","hint","↑ ↓   Выбор     ↵   Читать");
+    button(this.footer,this.plugin.draft ? "Продолжить черновик" : "Новая заметка   Ctrl ↵",()=>this.compose(true));
+    const render = () => {
+      this.reset();
+      this.query = this.input.value;
+      const q = fold(this.query.trim());
+      if(!q) return;
+      const words = q.split(/\s+/);
+      const rank = x => x.name===q?0:x.name.startsWith(q)?1:x.name.includes(q)?2:3;
+      const found = files.filter(x=>words.every(w=>x.path.includes(w)))
+        .sort((a,b)=>rank(a)-rank(b)||b.f.stat.mtime-a.f.stat.mtime);
+      for(const {f} of found.slice(0,40))
+        this.row("file-text",f.basename,folderName(f.parent),()=>this.read(f));
+      this.row("plus",this.plugin.draft?"Продолжить черновик":"Создать «"+this.query.trim()+"»","",()=>this.compose(true));
+      this.select(Math.max(0,found.slice(0,40).findIndex(({f})=>f.path===restorePath)));
+      restorePath = null;
+    };
+    this.input.oninput = render;
+    render();
+  }
+  selectText() {
+    const range = this.popup.document.createRange();
+    range.selectNodeContents(this.input);
+    const selection = this.popup.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  async read(f) {
+    this.page = "read";
+    this.readPath = f.path;
+    this.rows = [];
+    const c = this.contentEl;
+    c.replaceChildren();
+    const header = el(c,"div","head");
+    const back = button(header,"",()=>this.back(),"back");
+    back.title = "К поиску (Alt + ←)";
+    back.setAttribute("aria-label",back.title);
+    icon(back,"arrow-left");
+    const info = el(header,"div","info");
+    el(info,"strong","title",f.basename).title = f.path;
+    el(info,"small","path",folderName(f.parent) || this.vault.getName());
+    const text = this.input = el(c,"article","reader","Загрузка…");
+    text.tabIndex = 0;
+    text.classList.add("markdown-rendered");
+    text.setAttribute("aria-label",f.basename+" · Только для чтения");
+    const footer = this.footer = el(c,"div","footer");
+    const status = el(footer,"div","readonly");
+    icon(status,"book-open");
+    el(status,"span","label","Только для чтения");
+    const actions = el(footer,"div","actions");
+    const copy = button(actions,"Скопировать всё",()=>{
+      try {
+        window.electron.clipboard.writeText(text.innerText);
+        copy.textContent = "Скопировано";
+        this.popup.setTimeout(()=>copy.textContent="Скопировать всё",1600);
+      } catch {
+        text.focus();
+        this.selectText();
+        copy.textContent = "Нажми Ctrl + C";
+      }
+    });
+    const jump = button(actions,"Перейти в источник",()=>this.openFile(f),"source");
+    icon(jump,"arrow-up-right");
+    copy.disabled = true;
+    text.focus();
+    const component = new Component();
+    try {
+      const source = await this.vault.read(f);
+      if(this.closed || this.input!==text) return;
+      if(!source.trim()) { text.textContent = "Заметка пуста"; return; }
+      const staging = document.createElement("div");
+      staging.className = "markdown-rendered";
+      component.load();
+      await MarkdownRenderer.render(this.app,source,staging,f.path,component);
+      if(this.closed || this.input!==text) return;
+      // Copy the rendered DOM without Obsidian's editing handlers.
+      const snapshot = text.ownerDocument.importNode(staging,true);
+      snapshot.querySelectorAll("script,style,link,iframe,object,embed,button,textarea,select,.heading-collapse-indicator,.list-collapse-indicator,.frontmatter,.metadata-container").forEach(n=>n.remove());
+      snapshot.querySelectorAll("input").forEach(n=>{
+        if(n.type==="checkbox") n.disabled=true;
+        else n.remove();
+      });
+      snapshot.querySelectorAll("[contenteditable]").forEach(n=>n.removeAttribute("contenteditable"));
+      snapshot.querySelectorAll("a").forEach(n=>n.removeAttribute("href"));
+      text.replaceChildren(snapshot);
+      copy.disabled = !text.innerText.trim();
+      text.scrollTop = 0;
+    } catch(error) {
+      console.error("Quick Leaf preview",error);
+      if(!this.closed && this.input===text) text.textContent = "Не удалось показать заметку. Попробуй перейти в источник.";
+    } finally { component.unload(); }
+  }
+  async openFile(f) {
+    try {
+      const main = window.electronWindow || window.electron.remote.getCurrentWindow();
+      if(main.isMinimized()) main.restore();
+      main.show();
+      main.focus();
+      await this.app.workspace.getLeaf(false).openFile(f);
+      this.close();
+    } catch { this.warn("Не удалось открыть заметку"); }
+  }
+  compose(fromSearch=false) {
+    const d = this.plugin.draft ||= {title:this.query.trim(),body:""};
+    this.layout("edit","Название заметки",d.title);
+    const area = el(this.list,"textarea","editor");
+    area.placeholder = "Пиши здесь… Можно использовать Markdown";
+    area.value = d.body;
+    this.input.oninput = () => d.title = this.input.value;
+    area.oninput = () => d.body = area.value;
+    this.input.onkeydown = e => { if(e.key==="Enter"&&!e.isComposing) area.focus(); };
+    button(this.footer,"Удалить черновик",()=>{
+      this.confirming = true;
+      const discard = (!d.title && !d.body) || this.popup.confirm("Удалить черновик?");
+      this.confirming = false;
+      if(discard) {
+        this.plugin.draft = null;
+        this.search();
+      }
+    },"discard");
+    button(this.footer,"Выбрать папку   Ctrl ↵",()=>this.tree(),"primary");
+    if(d.title || !fromSearch) area.focus();
+  }
+  tree() {
+    const title = this.plugin.draft.title.trim().replace(/\.md$/i,"").trim();
+    if(!title || /[\\/:*?"<>|\x00-\x1f]/.test(title) || /\.$/.test(title) ||
+       /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(title) || title.startsWith(".")) {
+      this.warn('Укажи допустимое имя файла без символов \\ / : * ? " < > |');
+      this.input.focus();
+      return;
+    }
+    this.filename = title+".md";
+    this.layout("tree","Куда сохранить? Найти папку…");
+    this.destination = el(this.footer,"small","hint");
+    this.submit = button(this.footer,"Сохранить   Ctrl ↵",()=>this.save(),"primary");
+    this.input.oninput = () => this.drawTree();
+    this.drawTree();
+  }
+  drawTree() {
+    this.reset();
+    const q = fold(this.input.value.trim());
+    const visit = (f,depth) => {
+      const path = folderName(f);
+      const children = f.children.filter(x=>x instanceof TFolder)
+        .sort((a,b)=>a.name.localeCompare(b.name,"ru",{numeric:true}));
+      const expanded = this.expanded.has(path);
+      if(!q || fold(path).includes(q)) {
+        const n = this.rows.length;
+        const r = this.row(children.length&&!q ? expanded?"chevron-down":"chevron-right":"folder",
+          f.isRoot()?this.vault.getName():f.name,q?path:"",()=>{
+            this.select(n);
+            if(!q && children.length) this.branch(!expanded);
+            else this.input.focus();
+          });
+        r.folder = f;
+        r.style.paddingLeft = (12+(q?0:Math.min(depth,12)*17))+"px";
+      }
+      if(q || expanded) children.forEach(c=>visit(c,depth+1));
+    };
+    visit(this.vault.getRoot(),0);
+    this.submit.disabled = !this.rows.length;
+    if(!this.rows.length) {
+      this.destination.textContent = "Папка не найдена";
+      return;
+    }
+    this.select(Math.max(0,this.rows.findIndex(r=>r.folder===this.folder)));
+    this.input.focus();
+  }
+  branch(open) {
+    const path = folderName(this.folder);
+    if(open) this.expanded.add(path);
+    else if(!this.expanded.delete(path) && this.folder.parent) this.folder = this.folder.parent;
+    this.drawTree();
+  }
+  async save() {
+    if(this.page!=="tree" || this.busy || !this.rows.length) return;
+    const path = [folderName(this.folder),this.filename].filter(Boolean).join("/");
+    if(this.vault.getAbstractFileByPath(path) ||
+       this.vault.getFiles().some(f=>f.path.toLowerCase()===path.toLowerCase())) {
+      this.warn("Такая заметка уже есть. Измени название или выбери другую папку.");
+      return;
+    }
+    this.busy = true;
+    this.plugin.saving = true;
+    this.contentEl.inert = true;
+    this.submit.disabled = true;
+    const draft = this.plugin.draft;
+    try {
+      const file = await this.vault.create(path,draft.body);
+      if(this.plugin.draft===draft) this.plugin.draft = null;
+      this.warn("Сохранено · "+path);
+      if(this.plugin.active===this) await this.openFile(file);
+    } catch(error) {
+      this.warn("Не удалось сохранить · "+error.message);
+    } finally {
+      this.busy = false;
+      this.plugin.saving = false;
+      this.contentEl.inert = false;
+      this.submit.disabled = false;
+    }
+  }
+}
+
+const shortcut = "Control+Alt+Space";
+class Preferences extends PluginSettingTab {
+  display() {
+    const p = this.plugin;
+    this.containerEl.empty();
+    new Setting(this.containerEl)
+      .setName("Глобальная клавиша Ctrl + Alt + Space")
+      .setDesc("Действует, пока открыто это хранилище. Локальную комбинацию можно убрать в разделе «Сочетания клавиш» по запросу Quick Leaf.")
+      .addToggle(t=>t.setValue(p.enabled).onChange(async value=>{
+        p.enabled = value;
+        p.syncShortcut();
+        await p.persist();
+      }));
+    new Setting(this.containerEl)
+      .setName("Ctrl + Enter внутри панели")
+      .setDesc("Перейти к созданию заметки, выбору папки или сохранению.")
+      .addToggle(t=>t.setValue(p.quickEnter).onChange(async value=>{
+        p.quickEnter = value;
+        await p.persist();
+      }));
+  }
+}
+module.exports = class QuickLeaf extends Plugin {
+  async onload() {
+    this.css = await this.app.vault.adapter.read(this.manifest.dir+"/styles.css");
+    const prefs = await this.loadData();
+    this.enabled = prefs?.global === true;
+    this.quickEnter = prefs?.quickEnter !== false;
+    this.show = () => {
+      if(this.saving) return;
+      try {
+        if(this.active && !this.active.popup?.closed) return this.active.focus();
+        this.active = new Leaf(this);
+        this.active.open();
+      } catch(error) {
+        this.active?.close();
+        console.error("Quick Leaf",error);
+        new Notice("Quick Leaf · "+error.message);
+      }
+    };
+    this.addCommand({id:"show",name:"Найти или создать заметку",callback:this.show,
+      hotkeys:[{modifiers:["Mod","Shift"],key:"K"}]});
+    this.addRibbonIcon("leaf","Quick Leaf",this.show);
+    this.registerObsidianProtocolHandler("quick-leaf",this.show);
+    const tab = new Preferences(this.app,this);
+    tab.plugin = this;
+    this.addSettingTab(tab);
+    this.syncShortcut();
+  }
+  persist() { return this.saveData({global:this.enabled, quickEnter:this.quickEnter}); }
+  syncShortcut() {
+    if(!this.enabled && !this.owned) return;
+    const keys = window.electron.remote.globalShortcut;
+    if(!this.enabled && this.owned) {
+      keys.unregister(shortcut);
+      this.owned = false;
+    } else if(this.enabled && !this.owned) {
+      this.owned = keys.register(shortcut,this.show);
+      if(!this.owned) new Notice("Quick Leaf · Ctrl + Alt + Space занято другой программой");
+    }
+  }
+  onunload() {
+    this.active?.close();
+    if(this.owned) window.electron.remote.globalShortcut.unregister(shortcut);
+    this.owned = false;
+  }
+};
