@@ -155,6 +155,8 @@ class Leaf {
       const next = this.popup.document.body.dataset.theme==="dark" ? "light" : "dark";
       this.plugin.setTheme(next);
     },"theme");
+    // A pointer click must not move the caret away from the editor or search.
+    this.themeButton.onmousedown = e => e.preventDefault();
     this.applyTheme();
   }
   applyTheme() {
@@ -185,6 +187,8 @@ class Leaf {
     i.setAttribute("aria-label",placeholder);
     i.value = value;
     i.spellcheck = false;
+    this.selectionStatus = el(c,"div","selection-status");
+    this.selectionStatus.setAttribute("role","status");
     this.list = el(c,"div","list");
     this.footer = el(c,"div","footer");
     if(page!=="edit") {
@@ -203,6 +207,7 @@ class Leaf {
     this.rows = [];
     this.index = 0;
     this.list.replaceChildren();
+    this.selectionStatus.textContent = "";
   }
   select(n) {
     if(!this.rows.length) return;
@@ -212,6 +217,7 @@ class Leaf {
     const r = this.rows[this.index];
     r.classList.add("ql-selected");
     r.setAttribute("aria-current","true");
+    this.selectionStatus.textContent = (this.index+1)+" из "+this.rows.length+" · "+r.title;
     r.scrollIntoView({block:"nearest"});
     if(r.folder) {
       this.folder = r.folder;
@@ -408,6 +414,7 @@ class Leaf {
     visit(this.vault.getRoot(),0);
     this.submit.disabled = !this.rows.length;
     if(!this.rows.length) {
+      this.selectionStatus.textContent = "Папка не найдена";
       this.destination.textContent = "Папка не найдена";
       return;
     }
@@ -474,7 +481,26 @@ class Preferences extends PluginSettingTab {
         p.quickEnter = value;
         await p.persist();
       }));
-    el(this.containerEl,"small","signature","Built by DAKIR");
+    const about = el(this.containerEl,"section","about");
+    const logo = el(about,"img","dakir");
+    logo.alt = "О DAKIR";
+    this.refreshBrand = () => {
+      const mode = about.dataset.theme = p.effectiveTheme();
+      logo.src = "data:image/svg+xml;base64," + (mode === "light"
+        ? "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMTI4IiBoZWlnaHQ9IjM4MCIgdmlld0JveD0iMCAwIDExMjggMzgwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9Im4iIHgxPSIwJSIgeTE9IjMwJSIgeDI9Ijc1JSIgeTI9Ijk1JSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjODA1NUY1Ii8+PHN0b3Agb2Zmc2V0PSIwLjM4IiBzdG9wLWNvbG9yPSIjQzQ1QUY1Ii8+PHN0b3Agb2Zmc2V0PSIwLjY4IiBzdG9wLWNvbG9yPSIjRjQ5MkZGIi8+PHN0b3Agb2Zmc2V0PSIwLjg4IiBzdG9wLWNvbG9yPSIjRkY4NjYxIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjRkZERjU3Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHBhdGggZmlsbD0idXJsKCNuKSIgZD0iTTI2OSA4MiBBMTUyLjQgMTUyLjQgMCAxIDAgMzE0IDEzNyBBMTQwIDEzOSAwIDEgMSAyNjkgODJaIi8+PGNpcmNsZSBjeD0iMzI2IiBjeT0iNjAiIHI9IjI4IiBmaWxsPSIjRkZCMDIwIi8+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBmaWxsPSIjMTIwQjFGIiBkPSJNNDM2IDEyMEg0OTBDNTY1IDEyMCA1NjUgMjI3IDQ5MCAyMjdINDM2WiBNNDUyIDEzNFYyMTJINDkwQzU0MyAyMTIgNTQzIDEzNCA0OTAgMTM0WiBNNTgzIDIyN0w2MzkgMTIwSDY1NUw3MTAgMjI3SDY5MUw2NzkgMjAySDYxM0w2MDEgMjI3WiBNNjIwIDE4OEg2NzNMNjQ2IDEzN1ogTTc1OCAxMjBINzc1VjE3M0w4MzkgMTIwSDg2MUw4MDAgMTcwTDg2MyAyMjdIODQwTDc4OSAxODBMNzc1IDE5MFYyMjdINzU4WiBNOTE0IDEyMEg5MzFWMjI3SDkxNFogTTk5NSAxMjBIMTA2NEMxMTA3IDEyMCAxMTEwIDE3OSAxMDY4IDE4NEwxMTAwIDIyN0gxMDgwTDEwNDkgMTg1SDEwMTJWMjI3SDk5NVogTTEwMTIgMTM0VjE3MUgxMDYyQzEwODggMTcxIDEwODggMTM0IDEwNjIgMTM0WiIvPjwvc3ZnPg=="
+        : "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMTI4IiBoZWlnaHQ9IjM4MCIgdmlld0JveD0iMCAwIDExMjggMzgwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9Im4iIHgxPSIwJSIgeTE9IjMwJSIgeDI9Ijc1JSIgeTI9Ijk1JSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjODA1NUY1Ii8+PHN0b3Agb2Zmc2V0PSIwLjM4IiBzdG9wLWNvbG9yPSIjQzQ1QUY1Ii8+PHN0b3Agb2Zmc2V0PSIwLjY4IiBzdG9wLWNvbG9yPSIjRjQ5MkZGIi8+PHN0b3Agb2Zmc2V0PSIwLjg4IiBzdG9wLWNvbG9yPSIjRkY4NjYxIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjRkZERjU3Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHBhdGggZmlsbD0idXJsKCNuKSIgZD0iTTI2OSA4MiBBMTUyLjQgMTUyLjQgMCAxIDAgMzE0IDEzNyBBMTQwIDEzOSAwIDEgMSAyNjkgODJaIi8+PGNpcmNsZSBjeD0iMzI2IiBjeT0iNjAiIHI9IjI4IiBmaWxsPSIjRkZCMDIwIi8+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBmaWxsPSIjRjhGNUZGIiBkPSJNNDM2IDEyMEg0OTBDNTY1IDEyMCA1NjUgMjI3IDQ5MCAyMjdINDM2WiBNNDUyIDEzNFYyMTJINDkwQzU0MyAyMTIgNTQzIDEzNCA0OTAgMTM0WiBNNTgzIDIyN0w2MzkgMTIwSDY1NUw3MTAgMjI3SDY5MUw2NzkgMjAySDYxM0w2MDEgMjI3WiBNNjIwIDE4OEg2NzNMNjQ2IDEzN1ogTTc1OCAxMjBINzc1VjE3M0w4MzkgMTIwSDg2MUw4MDAgMTcwTDg2MyAyMjdIODQwTDc4OSAxODBMNzc1IDE5MFYyMjdINzU4WiBNOTE0IDEyMEg5MzFWMjI3SDkxNFogTTk5NSAxMjBIMTA2NEMxMTA3IDEyMCAxMTEwIDE3OSAxMDY4IDE4NEwxMTAwIDIyN0gxMDgwTDEwNDkgMTg1SDEwMTJWMjI3SDk5NVogTTEwMTIgMTM0VjE3MUgxMDYyQzEwODggMTcxIDEwODggMTM0IDEwNjIgMTM0WiIvPjwvc3ZnPg==");
+    };
+    this.refreshBrand();
+    el(about,"strong","author","Инженерия повседневности.");
+    el(about,"div","creator","Алексей Фомин · @Dakirchik");
+    el(about,"p","bio","Quick Leaf помогает записать мысль и сразу вернуться к работе.");
+    const links = el(about,"div","profiles");
+    for (const [label,url] of [["GitHub","https://github.com/Dakirchik"],["Хабр","https://habr.com/ru/users/Dakirchik/"]]) {
+      const link = el(links,"a","profile",label+" ↗");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
   }
 }
 module.exports = class QuickLeaf extends Plugin {
@@ -483,7 +509,10 @@ module.exports = class QuickLeaf extends Plugin {
     const prefs = await this.loadData();
     this.theme = Object.hasOwn(themes,prefs?.theme) ? prefs.theme : "auto";
     this.registerEvent(this.app.workspace.on("css-change",()=>{
-      if(this.theme==="auto") this.active?.applyTheme();
+      if(this.theme==="auto") {
+        this.active?.applyTheme();
+        this.preferencesTab?.refreshBrand?.();
+      }
     }));
     this.enabled = prefs?.global === true;
     this.quickEnter = prefs?.quickEnter !== false;
@@ -505,6 +534,7 @@ module.exports = class QuickLeaf extends Plugin {
     this.registerObsidianProtocolHandler("quick-leaf",this.show);
     const tab = new Preferences(this.app,this);
     tab.plugin = this;
+    this.preferencesTab = tab;
     this.addSettingTab(tab);
     this.syncShortcut();
   }
@@ -515,6 +545,7 @@ module.exports = class QuickLeaf extends Plugin {
   async setTheme(mode) {
     if(!Object.hasOwn(themes,mode)) return;
     this.theme = mode;
+    this.preferencesTab?.refreshBrand?.();
     this.active?.applyTheme();
     try { await this.persist(); }
     catch { new Notice("Quick Leaf · Не удалось сохранить тему"); }

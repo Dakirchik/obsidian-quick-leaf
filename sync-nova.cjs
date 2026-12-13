@@ -11,7 +11,7 @@ let css = styles+"\n\n"+generated+"\n";
 for (const mode of ["dark","light"]) {
   const entries = Object.entries(tokens[mode]).map(([key,v]) =>
     "  --ql-"+key+": "+(v.startsWith("$") ? tokens.brand[v.slice(1)] : v)+";");
-  css += 'body.ql-window[data-theme="'+mode+'"] {\n  color-scheme: '+mode+';\n'+entries.join("\n")+"\n}\n";
+  css += 'body.ql-window[data-theme="'+mode+'"], .ql-about[data-theme="'+mode+'"] {\n  color-scheme: '+mode+';\n'+entries.join("\n")+"\n}\n";
 }
 const mark = read("assets/logos/symbol-dark.svg").toString("base64");
 css += `.ql-window .ql-nova { background: center/contain no-repeat url(data:image/svg+xml;base64,${mark}) }\n`;

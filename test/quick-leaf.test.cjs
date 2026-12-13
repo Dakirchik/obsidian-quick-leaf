@@ -155,6 +155,7 @@ test("Nova controls clear the search without losing keyboard focus", t => {
   type("работа");
   key("ArrowDown");
   assert.equal(panel.rows[1].getAttribute("aria-current"), "true");
+  assert.match(panel.selectionStatus.textContent, /2 из 3/);
   assert.equal(panel.rows[0].hasAttribute("aria-current"), false);
   panel.contentEl.querySelector(".ql-clear").click();
   assert.equal(panel.query, "");
