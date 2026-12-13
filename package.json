@@ -1,6 +1,7 @@
 {
   "name": "quick-leaf",
   "version": "2.2.0",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "test": "node --check main.js && node --test test/*.test.cjs"

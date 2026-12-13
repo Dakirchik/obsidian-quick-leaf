@@ -1,0 +1,9 @@
+Quick Leaf — Copyright (c) 2026 Aleksey Fomin
+
+The Quick Leaf code and documentation text are licensed under MIT (see LICENSE).
+The DAKIR logo and brand artwork are excluded from the MIT grant.
+They may be displayed and redistributed unchanged as part of Quick Leaf.
+All other rights to those brand assets are reserved.
+
+Inter and Manrope are distributed under the SIL Open Font License 1.1.
+Their copyright notices and license texts are embedded in styles.css.
