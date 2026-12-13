@@ -10,13 +10,21 @@ function el(parent, tag, cls, label) {
   return item;
 }
 function icon(parent, name) {
-  setIcon(el(parent,"span","icon"), name);
+  const span = el(parent,"span","icon");
+  span.setAttribute("aria-hidden","true");
+  setIcon(span, name);
 }
 function button(parent,label,action,cls="action") {
   const b = el(parent,"button",cls,label);
   b.onclick = action;
   return b;
 }
+function primary(parent, label, action, shortcut) {
+  const b = button(parent,label,action,"primary");
+  if(shortcut) el(b,"kbd","key","Ctrl ↵");
+  return b;
+}
+const themes = {auto:"Как в Obsidian", light:"Светлая", dark:"Тёмная"};
 class Leaf {
   constructor(plugin) {
     this.app = plugin.app;
@@ -79,11 +87,8 @@ class Leaf {
     doc.title = "Quick Leaf";
     const style = el(doc.head,"style","css");
     style.textContent = this.plugin.css;
-    const theme = window.getComputedStyle(document.body);
-    for(const name of ["background-primary","background-secondary","background-modifier-border",
-        "background-modifier-hover","text-muted","text-normal","font-interface","font-text","text-accent","interactive-accent","text-highlight-bg"]) {
-      doc.body.style.setProperty("--"+name,theme.getPropertyValue("--"+name));
-    }
+    doc.body.dataset.theme = this.plugin.effectiveTheme();
+    doc.body.style.setProperty("--ql-max", Math.ceil(bounds.height*0.72)+"px");
     doc.body.className = "ql-window";
     doc.body.style.setProperty("--ql-reader-height", Math.max(70, Math.min(420, Math.floor(bounds.height*0.72)-154))+"px");
     this.modalEl = this.containerEl = el(doc.body,"div","modal");
@@ -130,7 +135,14 @@ class Leaf {
     if(this.closed || message.startsWith("Сохранено")) return new Notice(message);
     this.contentEl.querySelector(".ql-warning")?.remove();
     const warning = el(this.contentEl,"div","warning",message);
-    this.popup.setTimeout(()=>warning.remove(),4000);
+    warning.setAttribute("role","alert");
+    warning.id = "ql-warning";
+    const field = this.input;
+    field.setAttribute("aria-describedby",warning.id);
+    field.addEventListener("input",()=>{
+      warning.remove();
+      field.removeAttribute("aria-describedby");
+    },{once:true});
   }
   back() {
     if(this.page==="read") return this.search(this.readPath);
@@ -138,13 +150,36 @@ class Leaf {
     else if(this.page==="edit") this.search();
     else this.close();
   }
+  themeControl(header) {
+    this.themeButton = button(header,"",()=>{
+      const next = this.popup.document.body.dataset.theme==="dark" ? "light" : "dark";
+      this.plugin.setTheme(next);
+    },"theme");
+    this.applyTheme();
+  }
+  applyTheme() {
+    const body = this.popup.document.body;
+    const mode = body.dataset.theme = this.plugin.effectiveTheme();
+    const b = this.themeButton;
+    if(!b) return;
+    b.replaceChildren();
+    b.title = mode==="dark" ? "Включить светлую тему" : "Включить тёмную тему";
+    b.setAttribute("aria-label",b.title);
+    icon(b,mode==="dark" ? "sun" : "moon");
+  }
   layout(page,placeholder,value="") {
     this.page = page;
     const c = this.contentEl;
     c.replaceChildren();
     const h = el(c,"div","head");
-    if(page!=="search") icon(button(h,"",()=>this.back(),"back"),"arrow-left");
-    icon(h,page==="search"?"leaf":page==="tree"?"folder-tree":"pen-line");
+    if(page==="search") {
+      el(h,"span","nova").setAttribute("aria-hidden","true");
+    } else {
+      const back = button(h,"",()=>this.back(),"back");
+      back.setAttribute("aria-label",page==="tree"?"К черновику":"К поиску");
+      icon(back,"arrow-left");
+      icon(h,page==="tree"?"folder-tree":"pen-line");
+    }
     const i = this.input = el(h,"input","input");
     i.placeholder = placeholder;
     i.setAttribute("aria-label",placeholder);
@@ -152,10 +187,16 @@ class Leaf {
     i.spellcheck = false;
     this.list = el(c,"div","list");
     this.footer = el(c,"div","footer");
-    if(!this.plugin.quickEnter) {
-      const footer = this.footer;
-      queueMicrotask(()=>footer.querySelectorAll("button").forEach(b=>b.textContent=b.textContent.replace(/\s+Ctrl ↵$/,"")));
+    if(page!=="edit") {
+      const clear = button(h,"",()=>{
+        i.value = "";
+        i.oninput();
+        i.focus();
+      },"clear");
+      clear.setAttribute("aria-label","Очистить поиск");
+      icon(clear,"x");
     }
+    this.themeControl(h);
     i.focus();
   }
   reset() {
@@ -166,9 +207,11 @@ class Leaf {
   select(n) {
     if(!this.rows.length) return;
     this.rows[this.index]?.classList.remove("ql-selected");
+    this.rows[this.index]?.removeAttribute("aria-current");
     this.index = (n+this.rows.length)%this.rows.length;
     const r = this.rows[this.index];
     r.classList.add("ql-selected");
+    r.setAttribute("aria-current","true");
     r.scrollIntoView({block:"nearest"});
     if(r.folder) {
       this.folder = r.folder;
@@ -190,17 +233,27 @@ class Leaf {
     const files = this.vault.getMarkdownFiles().map(f=>({
       f,name:fold(f.basename),path:fold(f.path.slice(0,-3))
     }));
-    el(this.footer,"small","hint","↑ ↓   Выбор     ↵   Читать");
-    button(this.footer,this.plugin.draft ? "Продолжить черновик" : "Новая заметка   Ctrl ↵",()=>this.compose(true));
+    const idle = el(this.footer,"small","help");
+    el(idle,"kbd","key","Esc");
+    el(idle,"span","label","Закрыть");
+    const help = el(this.footer,"small","help");
+    el(help,"kbd","key","↑ ↓");
+    el(help,"span","label","Выбор");
+    el(help,"kbd","key","↵");
+    const verb = el(help,"span","label","Открыть");
+    primary(this.footer,this.plugin.draft ? "Продолжить черновик" : "Новая заметка",()=>this.compose(true),this.plugin.quickEnter);
     const render = () => {
       this.reset();
       this.query = this.input.value;
       const q = fold(this.query.trim());
+      idle.hidden = !!q;
+      help.hidden = !q;
       if(!q) return;
       const words = q.split(/\s+/);
       const rank = x => x.name===q?0:x.name.startsWith(q)?1:x.name.includes(q)?2:3;
       const found = files.filter(x=>words.every(w=>x.path.includes(w)))
         .sort((a,b)=>rank(a)-rank(b)||b.f.stat.mtime-a.f.stat.mtime);
+      verb.textContent = found.length ? "Читать" : this.plugin.draft ? "Продолжить" : "Создать";
       for(const {f} of found.slice(0,40))
         this.row("file-text",f.basename,folderName(f.parent),()=>this.read(f));
       this.row("plus",this.plugin.draft?"Продолжить черновик":"Создать «"+this.query.trim()+"»","",()=>this.compose(true));
@@ -231,6 +284,7 @@ class Leaf {
     const info = el(header,"div","info");
     el(info,"strong","title",f.basename).title = f.path;
     el(info,"small","path",folderName(f.parent) || this.vault.getName());
+    this.themeControl(header);
     const text = this.input = el(c,"article","reader","Загрузка…");
     text.tabIndex = 0;
     text.classList.add("markdown-rendered");
@@ -297,6 +351,7 @@ class Leaf {
     this.layout("edit","Название заметки",d.title);
     const area = el(this.list,"textarea","editor");
     area.placeholder = "Пиши здесь… Можно использовать Markdown";
+    area.setAttribute("aria-label","Текст заметки");
     area.value = d.body;
     this.input.oninput = () => d.title = this.input.value;
     area.oninput = () => d.body = area.value;
@@ -310,7 +365,7 @@ class Leaf {
         this.search();
       }
     },"discard");
-    button(this.footer,"Выбрать папку   Ctrl ↵",()=>this.tree(),"primary");
+    primary(this.footer,"Выбрать папку",()=>this.tree(),this.plugin.quickEnter);
     if(d.title || !fromSearch) area.focus();
   }
   tree() {
@@ -324,7 +379,7 @@ class Leaf {
     this.filename = title+".md";
     this.layout("tree","Куда сохранить? Найти папку…");
     this.destination = el(this.footer,"small","hint");
-    this.submit = button(this.footer,"Сохранить   Ctrl ↵",()=>this.save(),"primary");
+    this.submit = primary(this.footer,"Сохранить",()=>this.save(),this.plugin.quickEnter);
     this.input.oninput = () => this.drawTree();
     this.drawTree();
   }
@@ -345,6 +400,7 @@ class Leaf {
             else this.input.focus();
           });
         r.folder = f;
+        if(children.length && !q) r.setAttribute("aria-expanded",String(expanded));
         r.style.paddingLeft = (12+(q?0:Math.min(depth,12)*17))+"px";
       }
       if(q || expanded) children.forEach(c=>visit(c,depth+1));
@@ -398,6 +454,11 @@ class Preferences extends PluginSettingTab {
   display() {
     const p = this.plugin;
     this.containerEl.empty();
+    el(this.containerEl,"h2","settings-title","Quick Leaf");
+    new Setting(this.containerEl)
+      .setName("Тема панели")
+      .setDesc("Кнопка солнца или луны в панели переключает светлый и тёмный режимы вручную.")
+      .addDropdown(d=>d.addOptions(themes).setValue(p.theme).onChange(value=>p.setTheme(value)));
     new Setting(this.containerEl)
       .setName("Глобальная клавиша Ctrl + Alt + Space")
       .setDesc("Действует, пока открыто это хранилище. Локальную комбинацию можно убрать в разделе «Сочетания клавиш» по запросу Quick Leaf.")
@@ -413,12 +474,17 @@ class Preferences extends PluginSettingTab {
         p.quickEnter = value;
         await p.persist();
       }));
+    el(this.containerEl,"small","signature","Built by DAKIR");
   }
 }
 module.exports = class QuickLeaf extends Plugin {
   async onload() {
     this.css = await this.app.vault.adapter.read(this.manifest.dir+"/styles.css");
     const prefs = await this.loadData();
+    this.theme = Object.hasOwn(themes,prefs?.theme) ? prefs.theme : "auto";
+    this.registerEvent(this.app.workspace.on("css-change",()=>{
+      if(this.theme==="auto") this.active?.applyTheme();
+    }));
     this.enabled = prefs?.global === true;
     this.quickEnter = prefs?.quickEnter !== false;
     this.show = () => {
@@ -442,7 +508,18 @@ module.exports = class QuickLeaf extends Plugin {
     this.addSettingTab(tab);
     this.syncShortcut();
   }
-  persist() { return this.saveData({global:this.enabled, quickEnter:this.quickEnter}); }
+  effectiveTheme() {
+    if(this.theme!=="auto") return this.theme;
+    return document.body.classList.contains("theme-dark") ? "dark" : "light";
+  }
+  async setTheme(mode) {
+    if(!Object.hasOwn(themes,mode)) return;
+    this.theme = mode;
+    this.active?.applyTheme();
+    try { await this.persist(); }
+    catch { new Notice("Quick Leaf · Не удалось сохранить тему"); }
+  }
+  persist() { return this.saveData({global:this.enabled, quickEnter:this.quickEnter, theme:this.theme}); }
   syncShortcut() {
     if(!this.enabled && !this.owned) return;
     const keys = window.electron.remote.globalShortcut;

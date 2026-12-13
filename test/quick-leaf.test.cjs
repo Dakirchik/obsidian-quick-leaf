@@ -36,7 +36,7 @@ function setup(t) {
   };
   // Access the panel in isolation without changing the plugin's CommonJS export.
   const source = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-  const Leaf = new Function("require", "module", "window", "document", source + "\nreturn Leaf;")(
+  const {Leaf, QuickLeaf} = new Function("require", "module", "window", "document", source + "\nreturn {Leaf, QuickLeaf:module.exports};")(
     name => { assert.equal(name, "obsidian"); return obsidian; }, {}, window, window.document
   );
   const root = new TFolder("");
@@ -50,7 +50,7 @@ function setup(t) {
     read: async () => "**Текст**",
     create: async (name, body) => { result.writes.push({name, body}); return {path:name}; }
   };
-  const plugin = {app:{vault}, quickEnter:true};
+  const plugin = Object.assign(new QuickLeaf(), {app:{vault}, quickEnter:true, theme:"auto", enabled:true, saveData:async value=>{result.saved=value;}});
   const panel = plugin.active = new Leaf(plugin);
   panel.popup = window;
   panel.modalEl = panel.contentEl = window.document.body;
@@ -148,4 +148,53 @@ test("A case-insensitive name collision never overwrites a note", async t => {
   await tick();
   assert.equal(result.writes.length, 0);
   assert.match(panel.contentEl.textContent, /уже есть/);
+});
+
+test("Nova controls clear the search without losing keyboard focus", t => {
+  const {panel, type, key} = setup(t);
+  type("работа");
+  key("ArrowDown");
+  assert.equal(panel.rows[1].getAttribute("aria-current"), "true");
+  assert.equal(panel.rows[0].hasAttribute("aria-current"), false);
+  panel.contentEl.querySelector(".ql-clear").click();
+  assert.equal(panel.query, "");
+  assert.equal(panel.rows.length, 0);
+  assert.equal(panel.input.ownerDocument.activeElement, panel.input);
+});
+
+test("Disabled Ctrl Enter has no key hint and draft errors clear on edit", t => {
+  const {panel, plugin, type} = setup(t);
+  plugin.quickEnter = false;
+  panel.search();
+  assert.doesNotMatch(panel.footer.textContent,/Ctrl/);
+  panel.compose();
+  assert.ok(panel.list.querySelector("textarea").hasAttribute("aria-label"));
+  panel.tree();
+  assert.ok(panel.contentEl.querySelector('[role="alert"]'));
+  type("Название");
+  panel.input.dispatchEvent(new panel.popup.Event("input"));
+  assert.equal(panel.contentEl.querySelector('[role="alert"]'),null);
+});
+
+test("Theme changes preserve focus, search, draft and preferences", async t => {
+  const {panel, plugin, type, result} = setup(t);
+  const doc = panel.popup.document;
+  const toggle = () => panel.contentEl.querySelector(".ql-theme").click();
+  type("План");
+  toggle();
+  assert.equal(doc.body.dataset.theme, "dark");
+  assert.equal(panel.input.value, "План");
+  assert.equal(doc.activeElement, panel.input);
+  assert.deepEqual(result.saved, {global:true,quickEnter:true,theme:"dark"});
+  panel.compose();
+  const area = panel.list.querySelector("textarea");
+  area.value = "Черновик";
+  area.oninput();
+  toggle();
+  assert.equal(doc.body.dataset.theme, "light");
+  assert.equal(plugin.draft.body, "Черновик");
+  doc.body.classList.add("theme-dark");
+  await plugin.setTheme("auto");
+  assert.equal(doc.body.dataset.theme, "dark");
+  assert.equal(result.saved.theme, "auto");
 });
