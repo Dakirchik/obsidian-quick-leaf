@@ -199,3 +199,38 @@ test("Theme changes preserve focus, search, draft and preferences", async t => {
   assert.equal(doc.body.dataset.theme, "dark");
   assert.equal(result.saved.theme, "auto");
 });
+
+test("Reader find preserves formatting and query, wraps both ways and closes first", async t => {
+  const {panel,key,type,result} = setup(t);
+  type("План");
+  key("Enter");
+  await tick();
+  panel.input.firstChild.innerHTML="<p>Ёж <strong>тут</strong>. ЕЖ тут.</p><p>[a+b]</p>";
+  const doc = panel.input.ownerDocument;
+  key("f",{code:"KeyF",ctrlKey:true});
+  const field = doc.querySelector(".ql-needle");
+  assert.equal(doc.activeElement,field);
+  const search = value => {field.value=value;field.oninput();};
+  search("еж тут");
+  assert.equal(doc.querySelector(".ql-matches").textContent,"1 / 2");
+  assert.equal(doc.querySelectorAll(".ql-current").length,2);
+  key("Enter",{shiftKey:true});
+  assert.equal(doc.querySelector(".ql-matches").textContent,"2 / 2");
+  key("Enter");
+  assert.equal(doc.querySelector(".ql-matches").textContent,"1 / 2");
+  search("[a+b]");
+  assert.equal(doc.querySelector(".ql-current").textContent,"[a+b]");
+  search("нет такого");
+  assert.equal(doc.querySelector(".ql-matches").textContent,"Нет совпадений");
+  search("тут");
+  key("Escape");
+  assert.equal(panel.page,"read");
+  assert.equal(doc.activeElement,panel.input);
+  assert.equal(panel.input.querySelector("mark"),null);
+  assert.equal(panel.input.querySelector("strong").textContent,"тут");
+  doc.querySelector(".ql-head .ql-find-button").click();
+  assert.equal(doc.activeElement,field);
+  key("ArrowLeft",{altKey:true});
+  assert.equal(panel.input.value,"План");
+  assert.equal(result.writes.length,0);
+});

@@ -39,10 +39,15 @@ class Leaf {
       const key = e.key;
       const mod = e.ctrlKey || e.metaKey;
       let action;
-      if (key === "Escape") action = () => this.close();
+      const finding = this.page==="read" && this.find && !this.find.bar.hidden;
+      if (this.page==="read" && mod && (e.code==="KeyF" || key.toLowerCase()==="f")) action = () => this.find.open();
+      else if (finding && key==="Escape") action = () => this.find.close();
+      else if (finding && (key==="F3" || (key==="Enter" && (e.target===this.find.field || e.target===this.input))))
+        action = () => this.find.move(e.shiftKey ? -1 : 1);
+      else if (key === "Escape") action = () => this.close();
       else if(this.page==="read") {
         if(e.altKey && key==="ArrowLeft") action = () => this.back();
-        else if(mod && e.code==="KeyA") action = () => this.selectText();
+        else if(mod && e.code==="KeyA" && e.target!==this.find.field) action = () => this.selectText();
         else if(mod && key==="Enter") action = () => {};
       }
       else if (mod && key === "Enter" && !this.plugin.quickEnter) action = () => {};
@@ -170,6 +175,7 @@ class Leaf {
     icon(b,mode==="dark" ? "sun" : "moon");
   }
   layout(page,placeholder,value="") {
+    this.find = null;
     this.page = page;
     const c = this.contentEl;
     c.replaceChildren();
@@ -276,6 +282,112 @@ class Leaf {
     selection.removeAllRanges();
     selection.addRange(range);
   }
+  readerSearch(header, text) {
+    const doc = text.ownerDocument;
+    const bar = el(this.contentEl,"div","find");
+    text.before(bar);
+    bar.hidden = true;
+    bar.setAttribute("role","search");
+    const field = el(bar,"input","needle");
+    field.placeholder = "Найти в заметке";
+    field.setAttribute("aria-label",field.placeholder);
+    const count = el(bar,"span","matches","");
+    count.setAttribute("role","status");
+    let hits = [], position = -1;
+    const control = (parent,label,glyph,action) => {
+      const b = button(parent,"",action,"find-button");
+      b.title = label;
+      b.setAttribute("aria-label",label);
+      icon(b,glyph);
+      return b;
+    };
+    const open = () => {
+      bar.hidden = false;
+      trigger.setAttribute("aria-expanded","true");
+      field.focus();
+      field.select();
+    };
+    const trigger = control(header,"Найти в заметке (Ctrl + F)","search",open);
+    trigger.setAttribute("aria-keyshortcuts","Control+f Meta+f");
+    trigger.setAttribute("aria-expanded","false");
+    header.insertBefore(trigger,this.themeButton);
+    const move = delta => {
+      if (!hits.length) return;
+      hits[position]?.forEach(m=>m.classList.remove("ql-current"));
+      position = (position + delta + hits.length) % hits.length;
+      hits[position].forEach(m=>m.classList.add("ql-current"));
+      count.textContent = (position+1)+" / "+hits.length;
+      hits[position][0].scrollIntoView({block:"center",inline:"nearest"});
+    };
+    const previous = control(bar,"Предыдущее (Shift + Enter)","chevron-up",()=>move(-1));
+    const next = control(bar,"Следующее (Enter)","chevron-down",()=>move(1));
+    const reset = () => {
+      for (const mark of hits.flat()) mark.replaceWith(...mark.childNodes);
+      if (hits.length) text.normalize();
+      hits = [];
+      position = -1;
+      previous.disabled = next.disabled = true;
+      count.textContent = "";
+    };
+    const close = () => {
+      reset();
+      bar.hidden = true;
+      trigger.setAttribute("aria-expanded","false");
+      field.value = "";
+      text.focus({preventScroll:true});
+    };
+    control(bar,"Закрыть поиск (Esc)","x",close);
+    const search = () => {
+      reset();
+      if (!field.value || !text.firstElementChild) return;
+      // Match across inline Markdown, but never join separate paragraphs.
+      const pattern = new RegExp(field.value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/[её]/gi,"[её]"),"giu");
+      const walker = doc.createTreeWalker(text,4);
+      const groups = [];
+      for (let n=walker.nextNode(); n; n=walker.nextNode()) {
+        if (n.parentElement.closest('[hidden],[aria-hidden="true"],svg')) continue;
+        const block = n.parentElement.closest("p,li,div,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote");
+        if (!groups.length || groups.at(-1).block !== block) groups.push({block,value:"",parts:[]});
+        const group = groups.at(-1);
+        group.parts.push({n,offset:group.value.length});
+        group.value += n.data;
+      }
+      for (const {value,parts} of groups) {
+        let start = 0;
+        for (const match of value.matchAll(pattern)) {
+          const end = match.index+match[0].length;
+          const hit = [];
+          hits.push(hit);
+          while (parts[start].offset + parts[start].n.length <= match.index) start++;
+          for (let i=start; i<parts.length && parts[i].offset<end; i++) {
+            const part = parts[i];
+            (part.ranges ??= []).push([Math.max(0,match.index-part.offset),Math.min(part.n.length,end-part.offset),hit]);
+          }
+        }
+        for (const {n,ranges} of parts) {
+          if (!ranges) continue;
+          const fragment = doc.createDocumentFragment();
+          let offset = 0;
+          for (const [from,to,hit] of ranges) {
+            if (from>offset) fragment.append(n.data.slice(offset,from));
+            hit.push(el(fragment,"mark","match",n.data.slice(from,to)));
+            offset = to;
+          }
+          if (offset<n.length) fragment.append(n.data.slice(offset));
+          n.replaceWith(fragment);
+        }
+      }
+      if (!hits.length) count.textContent = "Нет совпадений";
+      else {
+        previous.disabled = next.disabled = false;
+        move(1);
+      }
+    };
+    field.oninput = search;
+    reset();
+    return {bar,field,open,close,move,search};
+  }
+
   async read(f) {
     this.page = "read";
     this.readPath = f.path;
@@ -292,6 +404,7 @@ class Leaf {
     el(info,"small","path",folderName(f.parent) || this.vault.getName());
     this.themeControl(header);
     const text = this.input = el(c,"article","reader","Загрузка…");
+    this.find = this.readerSearch(header,text);
     text.tabIndex = 0;
     text.classList.add("markdown-rendered");
     text.setAttribute("aria-label",f.basename+" · Только для чтения");
@@ -337,6 +450,7 @@ class Leaf {
       text.replaceChildren(snapshot);
       copy.disabled = !text.innerText.trim();
       text.scrollTop = 0;
+      if (this.find.field.value) this.find.search();
     } catch(error) {
       console.error("Quick Leaf preview",error);
       if(!this.closed && this.input===text) text.textContent = "Не удалось показать заметку. Попробуй перейти в источник.";
