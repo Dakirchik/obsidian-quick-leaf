@@ -40,7 +40,7 @@
 
 ## Установка
 
-1. Скачайте установочный архив `quick-leaf-2.3.0.zip` из [релизов](https://github.com/Dakirchik/obsidian-quick-leaf/releases), если он доступен. Для установки из исходников возьмите `main.js`, `manifest.json` и `styles.css` из одной версии.
+1. Скачайте установочный архив `quick-leaf-2.3.1.zip` из [релизов](https://github.com/Dakirchik/obsidian-quick-leaf/releases), если он доступен. Для установки из исходников возьмите `main.js`, `manifest.json` и `styles.css` из одной версии.
 2. Распакуйте архив в `.obsidian/plugins/` внутри хранилища. Проверьте, что три файла лежат прямо в `.obsidian/plugins/quick-leaf/`.
 3. Перезапустите Obsidian и включите **Настройки → Сторонние плагины → Quick Leaf**. Для обновления уже установленной версии замените три файла, затем выключите и включите плагин. Оставьте `data.json` на месте.
 4. Нажмите значок листа на боковой панели или **Ctrl + Shift + K**.
@@ -107,4 +107,4 @@ npm test
 
 **DAKIR — Инженерия повседневности.**
 
-© 2026 Aleksey Fomin · Built by DAKIR · [GitHub](https://github.com/Dakirchik) · [Хабр](https://habr.com/ru/users/Dakirchik/)
+© 2026 Aleksey Fomin · Built by [DAKIR](https://dakir.tech/) · [Telegram](https://t.me/dakirtech)

@@ -546,7 +546,7 @@ class Preferences extends PluginSettingTab {
     el(about,"div","creator","Алексей Фомин · @Dakirchik");
     el(about,"p","bio","Quick Leaf помогает записать мысль и сразу вернуться к работе.");
     const links = el(about,"div","profiles");
-    for (const [label,url] of [["GitHub","https://github.com/Dakirchik"],["Хабр","https://habr.com/ru/users/Dakirchik/"]]) {
+    for (const [label,url] of [["Сайт","https://dakir.tech/"],["Telegram","https://t.me/dakirtech"]]) {
       const link = el(links,"a","profile",label+" ↗");
       link.href = url;
       link.target = "_blank";
