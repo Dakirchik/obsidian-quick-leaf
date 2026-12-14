@@ -1,13 +1,10 @@
 name: Publish release
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['.github/workflows/release.yml']
-    tags: ['2.2.1']
+    tags: ['2.3.0']
 
 concurrency:
-  group: release-2.2.1
+  group: release-2.3.0
   cancel-in-progress: false
 
 permissions:
@@ -21,11 +18,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/2.2.1
+          ref: refs/tags/2.3.0
       - name: Verify release commit
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD) -ne '1d6eb75651168583367889fab2683734dbe9e045') { throw "Unexpected tag target" }
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Unexpected tag target" }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -37,7 +34,7 @@ jobs:
           if ($LASTEXITCODE) { throw "npm ci failed" }
           npm test
           if ($LASTEXITCODE) { throw "Tests failed" }
-          git archive --format=zip --output=quick-leaf-2.2.1.zip HEAD -- main.js manifest.json styles.css LICENSE NOTICE.txt
+          git archive --format=zip --output=quick-leaf-2.3.0.zip HEAD -- main.js manifest.json styles.css README.md LICENSE NOTICE.txt
           if ($LASTEXITCODE) { throw "Packaging failed" }
       - name: Publish missing files
         shell: pwsh
@@ -45,14 +42,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '2.2.1'
-          $files = @('quick-leaf-2.2.1.zip', 'main.js', 'manifest.json', 'styles.css')
+          $tag = '2.3.0'
+          $files = @('quick-leaf-2.3.0.zip', 'main.js', 'manifest.json', 'styles.css')
           $endpoint = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $response = Invoke-WebRequest -Uri $endpoint -Headers $headers -SkipHttpErrorCheck
           if ($response.StatusCode -eq 404 -and $env:GITHUB_REF -eq "refs/tags/$tag") {
             Get-FileHash -Path $files -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt -Encoding utf8
-            gh release create "2.2.1" --verify-tag --title "Quick Leaf 2.2.1 — обновлённая панель настроек" --notes-file RELEASE.md quick-leaf-2.2.1.zip main.js manifest.json styles.css SHA256SUMS.txt
+            gh release create "2.3.0" --verify-tag --title "Quick Leaf 2.3.0 — Управление плагином" --notes-file RELEASE.md quick-leaf-2.3.0.zip main.js manifest.json styles.css SHA256SUMS.txt
             if ($LASTEXITCODE) { throw 'Release creation failed' }
             return
           }

@@ -1,7 +1,7 @@
 {
   "id": "quick-leaf",
   "name": "Quick Leaf",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "minAppVersion": "1.6.0",
   "description": "Поиск заметок, быстрый черновик и выбор папки в дереве.",
   "author": "Aleksey Fomin · DAKIR",

@@ -1,4 +1,4 @@
-const {Plugin, PluginSettingTab, Setting, Notice, TFolder, setIcon, Component, MarkdownRenderer} = require("obsidian");
+const {Plugin, PluginSettingTab, requestUrl, Modal, Setting, Notice, TFolder, setIcon, Component, MarkdownRenderer} = require("obsidian");
 
 const fold = s => s.toLowerCase().replace(/ё/g,"е");
 const folderName = f => f.isRoot() ? "" : f.path;
@@ -457,6 +457,56 @@ class Leaf {
 }
 
 const shortcut = "Control+Alt+Space";
+function compareRelease(installed, tag) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag);
+  if (!match) throw new Error("Invalid release");
+  const parts = installed.split(".").map(Number);
+  for (let i=0; i<3; i++) {
+    const delta = Number(match[i+1]) - parts[i];
+    if (delta) return delta;
+  }
+  return 0;
+}
+
+function packageSettings(plugin, container) {
+  const version = plugin.manifest.version;
+  const update = new Setting(container).setName("Quick Leaf " + version)
+    .setDesc("Для проверки обновлений нужен интернет. Запрос отправляется на GitHub.")
+    .addButton(btn => btn.setButtonText("Проверить обновления").onClick(async () => {
+      btn.setDisabled(true);
+      try {
+        const response = await requestUrl("https://api.github.com/repos/Dakirchik/obsidian-quick-leaf/releases/latest");
+        const tag = response.json.tag_name;
+        update.setDesc(compareRelease(version,tag)>0 ? "Доступна версия "+tag : "Установлена актуальная версия.");
+      } catch {
+        update.setDesc("GitHub недоступен. Проверьте интернет или откройте релизы вручную.");
+      } finally { btn.setDisabled(false); }
+    }))
+    .addButton(btn => btn.setButtonText("Релизы").onClick(() =>
+      window.open("https://github.com/Dakirchik/obsidian-quick-leaf/releases/latest","_blank","noopener")));
+  new Setting(container).setName("Удалить Quick Leaf")
+    .setDesc("Только в текущем хранилище. Заметки останутся.")
+    .addButton(btn => btn.setButtonText("Удалить…").setWarning().onClick(() => {
+      const dialog = new Modal(plugin.app);
+      dialog.titleEl.setText("Удалить Quick Leaf?");
+      dialog.contentEl.createEl("p",{text:"Obsidian удалит плагин и его настройки в этом хранилище. Сохраните открытый черновик. Заметки останутся."});
+      new Setting(dialog.contentEl)
+        .addButton(b => b.setButtonText("Отмена").onClick(() => dialog.close()))
+        .addButton(b => b.setButtonText("Удалить").setWarning().onClick(async () => {
+          dialog.close();
+          try {
+            const manager = plugin.app.plugins;
+            if (plugin.manifest.id !== "quick-leaf" || typeof manager?.uninstallPlugin !== "function") throw Error();
+            await manager.uninstallPlugin("quick-leaf");
+            new Notice("Quick Leaf удалён. Закройте настройки.");
+          } catch {
+            new Notice("Удалите Quick Leaf в настройках Obsidian → Сторонние плагины.");
+          }
+        }));
+      dialog.open();
+    }));
+}
+
 class Preferences extends PluginSettingTab {
   display() {
     const p = this.plugin;
@@ -481,6 +531,7 @@ class Preferences extends PluginSettingTab {
         p.quickEnter = value;
         await p.persist();
       }));
+    packageSettings(p, this.containerEl);
     const about = el(this.containerEl,"section","about");
     const logo = el(about,"img","dakir");
     logo.alt = "О DAKIR";
